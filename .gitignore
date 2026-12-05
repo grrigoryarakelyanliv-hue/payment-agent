@@ -8,3 +8,5 @@ __pycache__/
 *.zip
 *.bundle
 env-*.txt
+сдача/
+~$*

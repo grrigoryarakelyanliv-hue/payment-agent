@@ -2,7 +2,7 @@
 
 - create_refund: возврат (через MCP его создать нельзя). Вызывается ТОЛЬКО из обработчика
   кнопки менеджера, не из LLM.
-- create_payment: используется scripts/seed_demo.py для подготовки демо-данных.
+- list_refunds / get_refund: MCP-токен тестового магазина получает на них "forbidden".
 """
 from __future__ import annotations
 
@@ -41,6 +41,13 @@ class YooKassaAPI:
         if description:
             body["description"] = description[:250]
         return await self._post("/refunds", body, idempotence_key)
+
+    async def list_refunds(self, payment_id: str) -> list[dict]:
+        async with httpx.AsyncClient(timeout=self.timeout, auth=self.auth) as c:
+            r = await c.get(f"{API}/refunds", params={"payment_id": payment_id, "limit": 100})
+            if r.status_code >= 400:
+                raise YooKassaError(r.status_code, r.text)
+            return r.json().get("items", [])
 
     async def get_refund(self, refund_id: str) -> dict:
         return await self._get(f"/refunds/{refund_id}")

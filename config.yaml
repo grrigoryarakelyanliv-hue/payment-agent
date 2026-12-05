@@ -33,5 +33,5 @@ db_path: data.db
 # Через сколько секунд тишины новое сообщение считается новым обращением
 session_idle_s: 1800
 
-# Имена инструментов MCP ЮKassa. Заполняется по результату scripts/list_mcp_tools.py
+# Переопределение имён инструментов MCP, если ЮKassa их переименует (по умолчанию: get_payments, get_payment, create_payment)
 mcp_tool_names: {}

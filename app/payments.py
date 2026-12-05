@@ -1,27 +1,36 @@
-"""Шлюз к платежам через MCP ЮKassa.
+"""Шлюз к платежам: MCP ЮKassa + локальный реестр владельцев + REST для возвратов.
 
-Единственное место, где знаем имена и аргументы инструментов MCP. Если реальные имена
-из tools/list отличаются — переопределяются в config.yaml → mcp_tool_names, код не трогаем.
-Аргументы построены по образцу REST API ЮKassa; сверить с docs/mcp_tools.json.
+Реальные инструменты MCP (tools/list, docs/mcp_tools.json):
+  create_payment(amount, description)      → id, status, amount, confirmation_url, created_at
+  get_payment(id)                          → тот же объект + cancellation_details и т.д.
+  get_payments(created_at_gte, status, …)  → {"items": [...]}
+  get_refunds / get_refund                 → в тестовом магазине токен получает "forbidden"
+  create_invoice / get_invoice             → счета (в проекте не используются)
+
+Особенности, которые учитывает код:
+- MCP не сохраняет metadata, поэтому «чей платёж и какой заказ» хранится в нашей БД
+  (payment_links) и подмешивается в объект платежа как metadata — guards работают одинаково.
+- Права на возвраты у MCP-токена нет → список возвратов и статус возврата берём из REST API.
+- Idempotence-Key в MCP create_payment не передаётся → дубли ссылок отсекает код
+  (переиспользуем свежую неоплаченную ссылку по тому же заказу).
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+import asyncio
 from typing import Any
 
+from .db import DB
 from .mcp_client import YooKassaMCP
+from .yookassa_api import YooKassaAPI
 
 DEFAULT_NAMES = {
-    "list_payments": "list_payments",
+    "list_payments": "get_payments",
     "get_payment": "get_payment",
     "create_payment": "create_payment",
-    "list_refunds": "list_refunds",
-    "get_refund": "get_refund",
 }
 
 
 def _items(data: Any) -> list[dict]:
-    """MCP может вернуть {'items': [...]}, список или объект с вложенным ответом."""
     if isinstance(data, list):
         return [x for x in data if isinstance(x, dict)]
     if isinstance(data, dict):
@@ -41,38 +50,60 @@ def _obj(data: Any) -> dict:
 
 
 class PaymentsGateway:
-    def __init__(self, mcp: YooKassaMCP, names: dict[str, str] | None = None):
+    def __init__(self, mcp: YooKassaMCP, db: DB, api: YooKassaAPI | None = None,
+                 names: dict[str, str] | None = None):
         self.mcp = mcp
+        self.db = db
+        self.api = api
         self.names = {**DEFAULT_NAMES, **(names or {})}
 
-    async def list_payments(self, days: int = 7, status: str | None = None,
-                            limit: int = 100) -> list[dict]:
-        since = datetime.now(timezone.utc) - timedelta(days=days)
-        args: dict[str, Any] = {
-            "created_at.gte": since.strftime("%Y-%m-%dT%H:%M:%S.000Z"),
-            "limit": limit,
-        }
-        if status:
-            args["status"] = status
-        return _items(await self.mcp.call(self.names["list_payments"], args))
+    def _enrich(self, p: dict) -> dict:
+        """Подмешать владельца и заказ из локального реестра (MCP их не хранит)."""
+        p = dict(p)
+        rec = self.db.payment_record(str(p.get("id")))
+        meta = dict(p.get("metadata") or {})
+        if rec:
+            meta.setdefault("telegram_id", rec["telegram_id"])
+            meta.setdefault("order_id", rec["order_id"])
+        p["metadata"] = meta
+        if p.get("confirmation_url") and not p.get("confirmation"):
+            p["confirmation"] = {"confirmation_url": p["confirmation_url"]}
+        return p
 
     async def get_payment(self, payment_id: str) -> dict:
-        return _obj(await self.mcp.call(self.names["get_payment"], {"payment_id": payment_id}))
+        data = await self.mcp.call(self.names["get_payment"], {"id": payment_id})
+        return self._enrich(_obj(data))
+
+    async def list_payments_for(self, telegram_id: str, days: int = 7,
+                                status: str | None = None) -> list[dict]:
+        """Платежи клиента: id из реестра → get_payment через MCP (параллельно)."""
+        import time
+
+        recs = self.db.payments_for(telegram_id, since_ts=time.time() - days * 86400)
+        results = await asyncio.gather(*(self.get_payment(r["payment_id"]) for r in recs),
+                                       return_exceptions=True)
+        out = [p for p in results if isinstance(p, dict)]
+        if status:
+            out = [p for p in out if p.get("status") == status]
+        return out
 
     async def create_payment(self, *, amount: str, currency: str, description: str,
-                             metadata: dict, return_url: str, idempotence_key: str) -> dict:
-        args = {
+                             telegram_id: str, order_id: str, source: str = "agent") -> dict:
+        data = await self.mcp.call(self.names["create_payment"], {
             "amount": {"value": amount, "currency": currency},
-            "capture": True,
-            "confirmation": {"type": "redirect", "return_url": return_url},
             "description": description[:128],
-            "metadata": metadata,
-            "idempotence_key": idempotence_key,
-        }
-        return _obj(await self.mcp.call(self.names["create_payment"], args))
+        })
+        p = _obj(data)
+        url = p.get("confirmation_url") or (p.get("confirmation") or {}).get("confirmation_url")
+        self.db.add_payment_link(p["id"], telegram_id, order_id, amount, url, source=source)
+        return self._enrich(p)
 
     async def list_refunds(self, payment_id: str) -> list[dict]:
-        return _items(await self.mcp.call(self.names["list_refunds"], {"payment_id": payment_id}))
+        if self.api is None:
+            raise RuntimeError("Для проверки возвратов нужен секретный ключ магазина (YOOKASSA_SECRET_KEY)")
+        return await self.api.list_refunds(payment_id)
 
     async def get_refund(self, refund_id: str) -> dict:
-        return _obj(await self.mcp.call(self.names["get_refund"], {"refund_id": refund_id}))
+        if self.api is None:
+            raise RuntimeError("Нет секретного ключа магазина")
+        return await self.api.get_refund(refund_id)

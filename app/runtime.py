@@ -34,8 +34,8 @@ async def build(notifier: Notifier) -> Runtime:
     db = DB(ROOT / cfg.db_path)
     mcp = YooKassaMCP(secrets.yookassa_mcp_url, secrets.yookassa_mcp_token, cfg.mcp_timeout_s)
     await mcp.connect()
-    gw = PaymentsGateway(mcp, cfg.mcp_tool_names)
     api = YooKassaAPI(secrets.yookassa_shop_id, secrets.yookassa_secret_key, cfg.mcp_timeout_s)
+    gw = PaymentsGateway(mcp, db, api if secrets.yookassa_secret_key else None, cfg.mcp_tool_names)
     toolbox = Toolbox(gw, db, cfg, notifier)
     agent = Agent(cfg, db, toolbox,
                   lambda system, tools: make_llm(secrets, cfg, system, tools))

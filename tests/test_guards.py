@@ -104,7 +104,8 @@ class FakeGateway:
         self.refunds = refunds or {}
         self.created = []
 
-    async def list_payments(self, days=7, status=None, limit=100):
+    async def list_payments_for(self, telegram_id, days=7, status=None):
+        # намеренно отдаём ВСЕ платежи, включая чужие: обёртка обязана отфильтровать
         return [p for p in self.payments.values() if not status or p["status"] == status]
 
     async def get_payment(self, pid):
@@ -118,6 +119,7 @@ class FakeGateway:
 
     async def create_payment(self, **kw):
         self.created.append(kw)
+        self.db.add_payment_link("new1", kw["telegram_id"], kw["order_id"], kw["amount"], "https://pay/new1")
         return {"id": "new1", "confirmation": {"confirmation_url": "https://pay/new1"}}
 
 
@@ -141,6 +143,7 @@ def env(tmp_path):
     db.upsert_order("A-1", ME, "Кроссовки", "1490.00")
     db.upsert_order("B-2", OTHER, "Чужой заказ", "999.00")
     gw = FakeGateway([pay("p1"), pay("p2"), pay("p9", owner=OTHER)])
+    gw.db = db
     n = FakeNotifier()
     tb = Toolbox(gw, db, ShopConfig(refund_escalation_threshold=1000), n)
     return db, gw, n, tb
@@ -170,7 +173,10 @@ def test_payment_link_amount_comes_from_order(env):
     assert not err
     kw = gw.created[0]
     assert kw["amount"] == "1490.00"
-    assert kw["metadata"] == {"order_id": "A-1", "telegram_id": ME, "source": "payment-agent"}
+    assert kw["telegram_id"] == ME and kw["order_id"] == "A-1"
+    # повторный запрос в течение 10 минут не создаёт второй платёж
+    run(tb.execute(Ctx(ME, "s"), "create_payment_link", {"order_id": "A-1"}))
+    assert len(gw.created) == 1
 
 
 def test_payment_link_for_foreign_order_blocked(env):

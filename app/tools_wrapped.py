@@ -193,7 +193,8 @@ class Toolbox:
     async def find_my_payments(self, ctx: Ctx, args: dict) -> Any:
         days = int(args.get("days") or self.cfg.search_days_default)
         days = max(1, min(days, 90))
-        payments = await self.gw.list_payments(days=days, status=args.get("status"))
+        payments = await self.gw.list_payments_for(ctx.telegram_id, days=days, status=args.get("status"))
+        # Второй рубеж: даже если источник вернёт лишнее, модель увидит только платежи клиента.
         mine = guards.filter_owned(payments, ctx.telegram_id)
         dups = guards.find_duplicate_groups([p for p in mine if p.get("status") != "canceled"])
         return {
@@ -217,23 +218,27 @@ class Toolbox:
         }
 
     async def create_payment_link(self, ctx: Ctx, args: dict) -> Any:
+        import time
+
         order = self.db.get_order(str(args["order_id"]))
         if not order or order["telegram_id"] != str(ctx.telegram_id):
             raise GuardError("not_owner", "Такого заказа у клиента нет.")
         if order["status"] == "paid":
             raise GuardError("already_paid", "Заказ уже оплачен, новая ссылка не нужна.")
-        # Сумма, metadata, return_url и ключ идемпотентности — только из кода.
+        # MCP не принимает Idempotence-Key — не плодим дубли: свежая ссылка переиспользуется.
+        fresh = self.db.fresh_agent_link(order["order_id"], time.time() - 600)
+        if fresh:
+            return {"payment_id": fresh["payment_id"], "amount": fresh["amount"],
+                    "confirmation_url": fresh["url"], "note": "Ссылка уже выдана недавно, используй её."}
+        # Сумма — только из заказа; владелец и заказ записываются в реестр кодом.
         payment = await self.gw.create_payment(
             amount=order["amount"],
             currency=self.cfg.currency,
             description=f"Заказ {order['order_id']}: {order['title']}",
-            metadata={"order_id": order["order_id"], "telegram_id": str(ctx.telegram_id),
-                      "source": "payment-agent"},
-            return_url=self.cfg.return_url,
-            idempotence_key=str(uuid.uuid4()),
+            telegram_id=ctx.telegram_id,
+            order_id=order["order_id"],
         )
         url = (payment.get("confirmation") or {}).get("confirmation_url")
-        self.db.add_payment_link(payment["id"], ctx.telegram_id, order["order_id"], order["amount"], url)
         self.db.log("payment_link_created", ctx.telegram_id, ctx.session_id,
                     payment_id=payment["id"], order_id=order["order_id"], amount=order["amount"])
         return {"payment_id": payment["id"], "amount": order["amount"], "confirmation_url": url,

@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS payment_links (
     amount      TEXT NOT NULL,
     url         TEXT,
     status      TEXT NOT NULL DEFAULT 'pending', -- pending | succeeded | canceled | expired
+    source      TEXT NOT NULL DEFAULT 'agent',   -- agent (новая ссылка от агента) | seed | shop
     created_at  REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS refund_requests (
@@ -81,18 +82,41 @@ class DB:
         self.conn.execute("UPDATE orders SET status=? WHERE order_id=?", (status, order_id))
         self.conn.commit()
 
-    # --- ссылки на оплату (для опроса статуса и метрики «сохранённая выручка»)
+    # --- реестр платежей магазина: чей платёж и к какому заказу.
+    # MCP ЮKassa не сохраняет metadata, поэтому владелец платежа хранится здесь.
     def add_payment_link(self, payment_id: str, telegram_id: str, order_id: str, amount: str,
-                         url: str | None) -> None:
+                         url: str | None, source: str = "agent") -> None:
         self.conn.execute(
             "INSERT OR IGNORE INTO payment_links(payment_id, telegram_id, order_id, amount, url, "
-            "created_at) VALUES(?,?,?,?,?,?)",
-            (payment_id, str(telegram_id), order_id, amount, url, time.time()),
+            "source, created_at) VALUES(?,?,?,?,?,?,?)",
+            (payment_id, str(telegram_id), order_id, amount, url, source, time.time()),
         )
         self.conn.commit()
 
+    def payment_record(self, payment_id: str) -> dict | None:
+        r = self.conn.execute("SELECT * FROM payment_links WHERE payment_id=?", (payment_id,)).fetchone()
+        return dict(r) if r else None
+
+    def payments_for(self, telegram_id: str, since_ts: float = 0) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM payment_links WHERE telegram_id=? AND created_at>=? ORDER BY created_at",
+            (str(telegram_id), since_ts),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def fresh_agent_link(self, order_id: str, since_ts: float) -> dict | None:
+        """Неоплаченная ссылка агента по заказу, созданная недавно (защита от дублей)."""
+        r = self.conn.execute(
+            "SELECT * FROM payment_links WHERE order_id=? AND source='agent' AND status='pending' "
+            "AND created_at>=? ORDER BY created_at DESC LIMIT 1",
+            (order_id, since_ts),
+        ).fetchone()
+        return dict(r) if r else None
+
     def pending_links(self) -> list[dict]:
-        rows = self.conn.execute("SELECT * FROM payment_links WHERE status='pending'").fetchall()
+        rows = self.conn.execute(
+            "SELECT * FROM payment_links WHERE status='pending' AND source='agent'"
+        ).fetchall()
         return [dict(r) for r in rows]
 
     def set_link_status(self, payment_id: str, status: str) -> None:

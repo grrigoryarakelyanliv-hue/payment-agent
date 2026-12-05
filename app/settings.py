@@ -21,7 +21,7 @@ class Secrets(BaseModel):
     yookassa_secret_key: str = ""
     llm_provider: str = "anthropic"
     llm_api_key: str = ""
-    llm_model: str = "claude-sonnet-5-5"
+    llm_model: str = "claude-opus-5-5"
     llm_base_url: str = ""
 
 
@@ -39,6 +39,12 @@ class ShopConfig(BaseModel):
     search_days_default: int = 7
     refund_policy: str = ""
     support_contact: str = ""
+    llm_effort: str = "medium"
+    llm_fallbacks: bool = True
+    db_path: str = "data.db"
+    session_idle_s: int = 1800
+    # Реальные имена инструментов MCP ЮKassa (из tools/list) — если отличаются от наших по умолчанию
+    mcp_tool_names: dict[str, str] = {}
 
 
 def _env(name: str, default: str = "") -> str:

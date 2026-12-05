@@ -118,6 +118,7 @@ Copy-Item .env.example .env          # заполнить секреты
 
 Чтобы сменить модель, тоже достаточно `.env`. Например, для GPT: `LLM_PROVIDER=openai`, `LLM_MODEL=<модель>`,
 `LLM_BASE_URL` пустой; для любого другого OpenAI-совместимого API в `LLM_BASE_URL` указывается его адрес.
+На демо используется бесплатный Groq: `LLM_BASE_URL=https://api.groq.com/openai/v1`, `LLM_MODEL=openai/gpt-oss-120b`.
 
 ## Метрики (`/stats` в чате менеджера)
 

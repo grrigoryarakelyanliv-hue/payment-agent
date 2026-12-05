@@ -18,15 +18,13 @@
 
 ## Не проверено: живая LLM
 
-Ключ Gemini с нашего компьютера получил ответ `400 User location is not supported for the API use`.
-С настоящей моделью агент ещё ни разу не запускался. Нужна любая модель с вызовом функций (tool calling),
+С настоящей моделью агент ещё ни разу не запускался. Используем GPT (OpenAI): ждём ключ. Нужна любая модель с вызовом функций (tool calling),
 код менять не надо, только `.env`:
 
 | Вариант | `LLM_PROVIDER` | `LLM_BASE_URL` | `LLM_MODEL` |
 |---|---|---|---|
 | Claude | `anthropic` | пусто | `claude-opus-5-5` |
 | GPT | `openai` | пусто | модель GPT с tools |
-| Gemini | `openai` | `https://generativelanguage.googleapis.com/v1beta/openai/` | модель Flash из AI Studio |
 | OpenRouter | `openai` | `https://openrouter.ai/api/v1` | модель с поддержкой tools |
 
 Проверка без Telegram:

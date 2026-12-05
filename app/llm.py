@@ -1,8 +1,8 @@
 """Адаптеры LLM с tool-calling. Один интерфейс для агента, провайдер выбирается в .env.
 
 - anthropic: Claude через официальный SDK `anthropic`.
-- openai:    любой OpenAI-совместимый Chat Completions API (GPT, Gemini через OpenAI-совместимый
-             эндпоинт, OpenRouter и т.п.) — задаётся LLM_BASE_URL.
+- openai:    OpenAI (GPT) или любой OpenAI-совместимый Chat Completions API (OpenRouter и т.п.) —
+             адрес задаётся LLM_BASE_URL.
 
 Каждый экземпляр хранит историю одного диалога в родном формате провайдера.
 """
@@ -88,18 +88,6 @@ class AnthropicLLM:
 
 
 # ---------------------------------------------------------------- OpenAI-совместимые
-def _plain_schema(schema: Any) -> Any:
-    """Убрать поля JSON Schema, которые не принимают некоторые провайдеры (Gemini)."""
-    if isinstance(schema, dict):
-        out = {k: _plain_schema(v) for k, v in schema.items() if k not in ("additionalProperties", "$schema")}
-        if out.get("type") == "object" and not out.get("properties"):
-            out.pop("properties", None)
-        return out
-    if isinstance(schema, list):
-        return [_plain_schema(x) for x in schema]
-    return schema
-
-
 class OpenAICompatLLM:
     def __init__(self, *, api_key: str, model: str, system: str, tools: list[dict],
                  timeout: float, base_url: str = ""):
@@ -107,9 +95,7 @@ class OpenAICompatLLM:
 
         self.client = AsyncOpenAI(api_key=api_key, base_url=base_url or None, timeout=timeout)
         self.model = model
-        # Gemini (OpenAI-совместимый режим) поддерживает урезанный JSON Schema — убираем лишнее.
-        self.tools = [{"type": "function", "function": {**t, "parameters": _plain_schema(t["parameters"])}}
-                      for t in tools]
+        self.tools = [{"type": "function", "function": t} for t in tools]
         self.messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
 
     def add_user(self, text: str) -> None:

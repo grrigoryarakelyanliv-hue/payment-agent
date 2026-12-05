@@ -33,7 +33,7 @@ Telegram-агент поддержки для магазина на ЮKassa. О�
 | Файл | Что делает |
 |---|---|
 | `app/agent.py` | цикл «LLM ↔ инструменты», лимиты, таймауты, журнал |
-| `app/llm.py` | адаптеры: Claude (Anthropic SDK) и любой OpenAI-совместимый API (GPT, Gemini, OpenRouter) |
+| `app/llm.py` | адаптеры: Claude (Anthropic SDK) и любой OpenAI-совместимый API (GPT, OpenRouter и др.) |
 | `app/tools_wrapped.py` | инструменты, которые видит модель |
 | `app/guards.py` | правила безопасности: чистые функции, покрыты тестами |
 | `app/payments.py` | шлюз к MCP ЮKassa и реестр владельцев платежей |
@@ -116,8 +116,8 @@ Copy-Item .env.example .env          # заполнить секреты
 - `config.yaml`: название магазина, тон общения, порог крупного возврата, лимит вызовов инструментов,
   таймауты, интервал опроса оплат, текст политики возвратов, `return_url`.
 
-Чтобы сменить модель, тоже достаточно `.env`. Например, для Gemini через OpenAI-совместимый API:
-`LLM_PROVIDER=openai`, `LLM_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/`, `LLM_MODEL=gemini-2.5-flash`.
+Чтобы сменить модель, тоже достаточно `.env`. Например, для GPT: `LLM_PROVIDER=openai`, `LLM_MODEL=<модель>`,
+`LLM_BASE_URL` пустой; для любого другого OpenAI-совместимого API в `LLM_BASE_URL` указывается его адрес.
 
 ## Метрики (`/stats` в чате менеджера)
 

@@ -88,6 +88,18 @@ class AnthropicLLM:
 
 
 # ---------------------------------------------------------------- OpenAI-совместимые
+def _plain_schema(schema: Any) -> Any:
+    """Убрать поля JSON Schema, которые не принимают некоторые провайдеры (Gemini)."""
+    if isinstance(schema, dict):
+        out = {k: _plain_schema(v) for k, v in schema.items() if k not in ("additionalProperties", "$schema")}
+        if out.get("type") == "object" and not out.get("properties"):
+            out.pop("properties", None)
+        return out
+    if isinstance(schema, list):
+        return [_plain_schema(x) for x in schema]
+    return schema
+
+
 class OpenAICompatLLM:
     def __init__(self, *, api_key: str, model: str, system: str, tools: list[dict],
                  timeout: float, base_url: str = ""):
@@ -95,7 +107,9 @@ class OpenAICompatLLM:
 
         self.client = AsyncOpenAI(api_key=api_key, base_url=base_url or None, timeout=timeout)
         self.model = model
-        self.tools = [{"type": "function", "function": t} for t in tools]
+        # Gemini (OpenAI-совместимый режим) поддерживает урезанный JSON Schema — убираем лишнее.
+        self.tools = [{"type": "function", "function": {**t, "parameters": _plain_schema(t["parameters"])}}
+                      for t in tools]
         self.messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
 
     def add_user(self, text: str) -> None:
